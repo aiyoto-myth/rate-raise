@@ -540,9 +540,10 @@ var GC_CODE = 'rateraise';
 /* Letters (FACTORY 7, 11-25): each recipient has their own code (rrc-/rra-/rro- + 4) and a second one to pass on (code + "-s").
    The landing event keeps the personal code (via-rrc-k7m2 / via-rrc-k7m2-s); funnel copies use the group (.rrc / .rra / .rro, and
    .rrshare for pass-on visits) so per-letter-kind counts stay readable. A browser that came in on its own code and then opens its
-   own -s link is the recipient checking it: no via-...-s (bond-hours pattern). */
-var OWN_RE = /^(rr[cao])-[a-z0-9]{4}(-s)?$/, VIA_EV = '';
-function viaGroup(v){ var m = OWN_RE.exec(v); return m ? (m[2] ? 'rrshare' : m[1]) : v; }
+   own -s link is the recipient checking it: no via-...-s (bond-hours pattern).
+   11-30 bulk letters: rrb + 4 digits, treated the same; funnel group .rrb, pass-on visits .rrbshare. */
+var OWN_RE = /^(rr[cao](?=-)|rrb(?=\d))(?:-[a-z0-9]{4}|\d{4})(-s)?$/, VIA_EV = '';
+function viaGroup(v){ var m = OWN_RE.exec(v); return m ? (m[2] ? (m[1] === 'rrb' ? 'rrbshare' : 'rrshare') : m[1]) : v; }
 function seenVias(){ try{ var a = JSON.parse(localStorage.getItem('rr.vias') || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } }
 var SRC = (function(){
   var q, v = '';
@@ -562,7 +563,7 @@ var SRC = (function(){
 /* the link someone passes on: their own letter code + "-s" if they came from a letter, else a plain "share" tag */
 function shareLink(){
   var seen = seenVias(), own = seen.length ? String(seen[seen.length - 1]) : '';
-  return 'https://samsbench.com/rate-raise/?via=' + (/^rr[cao]-[a-z0-9]{4}$/.test(own) ? own + '-s' : 'share');
+  return 'https://samsbench.com/rate-raise/?via=' + (/^(rr[cao]-[a-z0-9]{4}|rrb\d{4})$/.test(own) ? own + '-s' : 'share');
 }
 var FUNNEL_EV = {'tool-start':1, 'plan-made':1, 'letter-used':1, 'status-set':1, 'paste-used':1, 'pro-view':1, 'pro-limit':1, 'buy-click':1, 'pro-unlocked':1, 'pro-gift':1, 'share-copy':1};
 var ONCE = {}, QUEUE = [], SENDING = false, GC_READY = 0;
