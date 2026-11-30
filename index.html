@@ -542,7 +542,7 @@ var GC_CODE = 'rateraise';
    .rrshare for pass-on visits) so per-letter-kind counts stay readable. A browser that came in on its own code and then opens its
    own -s link is the recipient checking it: no via-...-s (bond-hours pattern).
    11-30 bulk letters: rrb + 4 digits, treated the same; funnel group .rrb, pass-on visits .rrbshare. */
-var OWN_RE = /^(rr[cao](?=-)|rrb(?=\d))(?:-[a-z0-9]{4}|\d{4})(-s)?$/, VIA_EV = '';
+var OWN_RE = /^(rr[cao](?=-)|rrb(?=\d))(?:-[a-z0-9]{4}|\d{4})(-s)?$/, VIA_EV = '', UNSHARE = '';
 function viaGroup(v){ var m = OWN_RE.exec(v); return m ? (m[2] ? (m[1] === 'rrb' ? 'rrbshare' : 'rrshare') : m[1]) : v; }
 function seenVias(){ try{ var a = JSON.parse(localStorage.getItem('rr.vias') || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } }
 var SRC = (function(){
@@ -551,7 +551,12 @@ var SRC = (function(){
   VIA_EV = v;
   try{
     var m = OWN_RE.exec(v), seen = seenVias();
-    if(m && !m[2] && seen.indexOf(v) < 0){ seen.push(v); localStorage.setItem('rr.vias', JSON.stringify(seen.slice(-20))); }
+    var shared = []; try{ shared = JSON.parse(localStorage.getItem('rr.shared') || '[]'); if(!Array.isArray(shared)) shared = []; }catch(e){ shared = []; }
+    if(m && !m[2] && seen.indexOf(v) < 0){
+      seen.push(v); localStorage.setItem('rr.vias', JSON.stringify(seen.slice(-20)));
+      if(shared.indexOf(v) >= 0) UNSHARE = v;   // 11-30: this browser fired via-<v>-s earlier, so it was the recipient, not a pass-on: ledger subtracts unshare-<v>
+    }
+    if(m && m[2] && seen.indexOf(v.slice(0, -2)) < 0 && shared.indexOf(v.slice(0, -2)) < 0){ shared.push(v.slice(0, -2)); localStorage.setItem('rr.shared', JSON.stringify(shared.slice(-20))); }
     if(m && m[2] && seen.indexOf(v.slice(0, -2)) >= 0){ VIA_EV = ''; v = v.slice(0, -2); }   // own pass-on link: still their own visit
   }catch(e){}
   try{
@@ -1061,6 +1066,7 @@ if(GC_CODE){ var gs = document.createElement('script'); gs.async = true; gs.src 
   var q = new URLSearchParams(location.search);
   var via = (q.get('via') || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 20), af = (q.get('a') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
   if(VIA_EV) track('via-' + VIA_EV);
+  if(UNSHARE) track('unshare-' + UNSHARE);
   if(af) track('aff-' + af);
   if(q.get('bought') === '1' && !isPro()) setTimeout(function(){ $('proSec').scrollIntoView(); $('proKey').focus(); }, 400);
   if(via.indexOf('selftest') === 0 && q.get('fire') === 'all'){   // live check only: every event once, plus the .selftest copy of funnel events
