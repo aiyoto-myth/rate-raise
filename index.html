@@ -593,6 +593,30 @@ function drain(){
   setTimeout(function(){ SENDING = false; drain(); }, 700);
 }
 function trackOnce(name){ if(HUSH || ONCE[name]) return; ONCE[name] = 1; track(name); }
+/* ---------- unified funnel events (12-06, marketing/FUNNEL_STANDARD.md; added on top, the events above are unchanged) ----------
+   u-start / u-result / u-export / u-wall / u-return / u-size-<tier>, each at most once per tab, each also sent as <event>.mail (this tab came
+   in on a letter's ?via= code, pass-on codes too) or <event>.web. Self-tests (?via=selftest*) send only <event>.selftest*, like track().
+   Here: u-size counts the visitor's own clients (the thing the free line of 8 counts); example rows, and example rows only edited, never count. */
+var U_TIERS = ['1', '2', '3-5', '6-10', '11-20', '21-50', '51+'], U_DONE = {};
+var U_EV = ['u-start', 'u-result', 'u-export', 'u-wall', 'u-return'].concat(U_TIERS.map(function(t){ return 'u-size-' + t; }));
+function uTrack(name){
+  if(U_DONE[name]) return; U_DONE[name] = 1;
+  try{
+    if(SELFTEST){ track(name); return; }
+    track(name); track(name + '.' + (/^(rr[cao]|rrb|rrshare|rrbshare)$/.test(SRC) ? 'mail' : 'web'));
+  }catch(e){}
+}
+function uTier(n){ return n >= 51 ? 6 : n >= 21 ? 5 : n >= 11 ? 4 : n >= 6 ? 3 : n >= 3 ? 2 : n >= 2 ? 1 : n >= 1 ? 0 : -1; }
+function uSize(n){   // every tier from the last one sent in this browser up to this one, once each (so u-size-X counts browsers that ever reached X)
+  var t = uTier(n), had = lsGet('rr.u.size', -1); if(typeof had !== 'number') had = -1;
+  for(var i = had + 1; i <= t; i++) uTrack('u-size-' + U_TIERS[i]);
+  if(t > had) lsSet('rr.u.size', t);
+}
+function uDay(){ return new Date().toISOString().slice(0, 10); }
+function uOwn(){ uTrack('u-start'); if(!lsGet('rr.u.day', '')) lsSet('rr.u.day', uDay()); }   // the day their own data was first saved, for u-return
+function uMineC(c){ return !!c && !c.ex && !c.uex && !blank(c); }   // an own client: not an example row, not an example row they edited (uex), not empty
+function uCount(){ return S.clients.filter(uMineC).length; }
+function uMine(){ var n = uCount(); if(n){ uOwn(); uSize(n); } return n; }
 
 /* ---------- state ---------- */
 function lsGet(k, d){ try{ var t = localStorage.getItem(k); return t ? JSON.parse(t) : d; }catch(e){ return d; } }
@@ -730,6 +754,7 @@ function renderResults(){
     var mine = P.rows.filter(function(r){ var c = clientById(r.id); return r.valid && c && !c.ex; });
     if(mine.length >= 2 && mine.some(function(r){ return r.new1 > r.price; })) trackOnce('plan-made');
   }
+  if(ONCE['tool-start'] && !HUSH && st.rate > 0 && P.rows.some(function(r){ return r.valid && r.new1 > r.price && uMineC(clientById(r.id)); })) uTrack('u-result');   // 12-06 unified funnel
 }
 function renderSummary(){
   var st = settings(), el = $('sumCard');
@@ -840,7 +865,7 @@ function fallbackCopy(t){
   var ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '-1000px';
   document.body.appendChild(ta); ta.select(); var ok = false; try{ ok = document.execCommand('copy'); }catch(e){} document.body.removeChild(ta); return ok;
 }
-function used(kind, ex){ if(ex){ track('example-' + kind); return; } trackOnce('letter-used'); track(kind); }   // example letters are not use; a returning user's real list is
+function used(kind, ex){ if(ex){ track('example-' + kind); return; } trackOnce('letter-used'); track(kind); if(uCount()) uTrack('u-export'); }   // example letters are not use; a returning user's real list is
 function copyOne(id){
   var c = null; S.clients.forEach(function(x){ if(x.id === id) c = x; }); var r = rowById(id); if(!c || !r) return;
   copyText(letterFor(c, r)).then(function(ok){ say(ok ? 'Copied. Paste it into your email or text app.' : 'Couldn\'t copy. Select the text and copy it by hand.'); });
@@ -871,7 +896,7 @@ function downloadCsv(){
   var blob = new Blob([rows.map(function(r){ return r.map(csvCell).join(','); }).join('\r\n')], {type:'text/csv'});
   var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rate-raise-' + TODAY + '.csv'; document.body.appendChild(a); a.click();
   setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  track('csv');
+  track('csv'); if(uCount() && !hasExample()) uTrack('u-export');
 }
 
 /* ---------- Pro ---------- */
@@ -892,7 +917,7 @@ function renderPro(){
   }
 }
 function proGate(why){
-  track('pro-limit');
+  track('pro-limit'); uTrack('u-wall');
   say(why + ' needs Pro (' + PRICE + ' once).');
   $('proSec').scrollIntoView({behavior:'smooth'});
 }
@@ -966,7 +991,7 @@ function pasteGo(){
   var room = isPro() ? MAX_N - S.clients.length : Math.max(0, FREE_N - S.clients.length);
   var take = rows.slice(0, room), guessed = take.filter(function(r){ return r.guessed; }).length;
   take.forEach(function(r){ S.clients.push({id:uid(), name:r.name, price:r.price, hours:r.hours, freq:r.freq, perYear:r.perYear, since:r.since, greet:r.greet || '', oftenText:r.oftenText, addr:r.addr || '', ex:false, check:r.guessed || (r.freq === 'x' && !r.perYear)}); });
-  save(); renderAll(); started(); if(take.length) track('paste-used');
+  save(); renderAll(); started(); if(take.length) track('paste-used'); uMine();
   var noH = take.filter(function(r){ return !r.hours; }).length;
   var t = 'Added ' + take.length + ' client' + (take.length === 1 ? '' : 's') + '.';
   if(guessed) t += ' ' + guessed + ' had a "how often" this didn\'t recognise; they\'re set to every 2 weeks and marked "Check how often" in red.';
@@ -996,8 +1021,8 @@ document.addEventListener('input', function(e){
   if(k && card){
     var id = card.getAttribute('data-id');
     var wasEx = false;
-    S.clients.forEach(function(c){ if(c.id === id){ c[k] = t.value; if(k === 'name' || k === 'price' || k === 'hours'){ wasEx = c.ex; c.ex = false; } if(k === 'freq' || k === 'perYear') c.check = false; } });
-    save(); started();
+    S.clients.forEach(function(c){ if(c.id === id){ c[k] = t.value; if(k === 'name' || k === 'price' || k === 'hours'){ wasEx = c.ex; if(c.ex) c.uex = 1; c.ex = false; } if(k === 'freq' || k === 'perYear') c.check = false; } });
+    save(); started(); uMine();
     if(wasEx){ var cardEl = $('n_' + id) && $('n_' + id).closest('.cl'); if(cardEl) cardEl.classList.remove('ex'); $('exNote').hidden = !hasExample(); }
     if(k === 'freq'){ renderClients(); var f = $('f_' + id); if(f) f.focus(); }
     compute(); renderResults();
@@ -1057,6 +1082,8 @@ window.addEventListener('pointerdown', function(){ PRESSED = true; }, true);
 document.addEventListener('focusout', function(){ setTimeout(settle, 0); });
 
 renderAll();
+/* 12-06 unified funnel: a browser that already holds their own clients saved on an earlier day (or before these events existed) is a return */
+try{ if(uCount()){ uSize(uCount()); var uD = lsGet('rr.u.day', ''); if(!uD){ uD = '0000-before-1206'; lsSet('rr.u.day', uD); } if(uD < uDay()) uTrack('u-return'); } }catch(e){}
 var scrolled = false; window.addEventListener('scroll', function(){ if(window.scrollY > 200) scrolled = true; }, {passive:true});
 try{ var seenPro = false, proT = 0; new IntersectionObserver(function(es){ es.forEach(function(x){
   clearTimeout(proT);
@@ -1073,6 +1100,7 @@ if(GC_CODE){ var gs = document.createElement('script'); gs.async = true; gs.src 
   if(via.indexOf('selftest') === 0 && q.get('fire') === 'all'){   // live check only: every event once, plus the .selftest copy of funnel events
     ['tool-start','plan-made','letter-used','status-set','paste-used','pro-view','pro-limit','buy-click','pro-unlocked','pro-gift',
      'letter-copy','letters-copy-all','letters-print','csv','tpl-edit','fmt-text','example-clear','pro-notfound','round-applied','greet-edit','share-copy'].forEach(function(n){ track(n); });
+    U_EV.forEach(function(n){ uTrack(n); });   // 12-06 unified funnel
   }
 })();
 /* ---------- paid pass-on links (11-30; the same block in 15 tools, only its last line differs) ----------
