@@ -259,7 +259,7 @@ footer.site{margin:40px 0 30px;font-size:15px}
     <div class="cols">
       <div>
         <h2 id="hPro">Pro: your whole client list</h2>
-        <p><span class="price" id="proPrice">$19</span> once. No subscription.</p>
+        <p><span class="price" id="proPrice">$5</span> a month, first month free. Cancel any time.</p>
         <ul>
           <li>Every regular client, no limit. Free covers <span id="freeN">8</span>.</li>
           <li>Paste your whole list from a spreadsheet in one go.</li>
@@ -268,9 +268,9 @@ footer.site{margin:40px 0 30px;font-size:15px}
         <div id="proState"></div>
       </div>
       <div id="proBuy">
-        <p><a class="btn" id="buyLink" href="#" target="_top">Get Pro for $19</a></p>
+        <p><a class="btn" id="buyLink" href="#" target="_top">Get Pro: first month free</a></p>
         <p style="margin-top:4px">Secure checkout by Whop, a payment company. Card, Apple Pay or PayPal, with a receipt for your books.</p>
-        <label for="proKey"><b>Already bought? Enter the email you paid with, or a gift code.</b></label>
+        <label for="proKey"><b>Already have Pro? Enter the email you paid with, or a gift code.</b></label>
         <div class="row" style="margin-top:6px"><input type="email" id="proKey" placeholder="you@example.com or gift code" style="flex:1 1 220px"><button class="btn ghost" id="btnUnlock">Unlock Pro</button></div>
         <p id="proMsg" aria-live="polite"></p>
       </div>
@@ -524,9 +524,9 @@ var $ = function(id){ return document.getElementById(id); };
 var SITE = 'https://samsbench.com/rate-raise/';
 var APP_KEY = 'rate-raise';
 var VERIFY_URL = 'https://app-bizz-api.whop.site/api/verify';
-var CHECKOUT_HOME = 'https://whop.com/checkout/ch_X8JIByUQpvcCKAT/';     // $19 one-time, returns to SITE?bought=1#proSec
-var CHECKOUT_PLAN = 'https://whop.com/checkout/plan_h6dnz1U9Uk3hb';      // same price; used with ?a=<affiliate>
-var PRICE = '$19';
+var CHECKOUT_HOME = 'https://whop.com/checkout/ch_ZBSp9ufdzCOhQeK/';     // 12-16 user: first month free, then $5/month (was $19 one-time plan_h6dnz1U9Uk3hb / ch_X8JIByUQpvcCKAT, buyers stay Pro); returns to SITE?bought=1
+var CHECKOUT_PLAN = 'https://whop.com/checkout/plan_mU4OanF9LPr3Q';      // same monthly plan; used with ?a=<affiliate>
+var PRICE = '$5';
 /* 11-25 (attack fix #6, user approved): gift codes are checked by app-bizz-api; their fingerprints are no longer in this
    page, so they can't be cracked offline. build.py writes them to gift_hashes.json for the server (apps/_whop-api/sync_gifts.py).
    giftAsk(h) asks the server once; GIFT keeps the old call sites working. */
@@ -678,6 +678,18 @@ function adopt(){
 var S = lsGet(KEY, null); if(!valid(S)){ S = example(); valid(S); }
 var PRO = lsGet(PROKEY, {});
 function isPro(){ return !!(PRO && (PRO.email || PRO.gift)); }
+/* 12-16 user: Pro is monthly now, so an email unlock is re-checked once a week; a cancelled or lapsed plan stops being Pro
+   (old one-time buyers still come back valid). A failed check (offline, server down) keeps Pro. Gift codes are not re-checked. */
+function recheckPro(){
+  if(!PRO || !PRO.email || Date.now() - (+PRO.checked || 0) < 7 * 864e5) return;
+  var em = PRO.email;
+  try{ fetch(VERIFY_URL, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({app:APP_KEY, email:em})})
+    .then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      if(!j || !j.ok || !PRO || PRO.email !== em) return;
+      if(j.valid){ PRO.checked = Date.now(); lsSet(PROKEY, PRO); }
+      else { PRO = {}; try{ localStorage.removeItem(PROKEY); }catch(e){} track('pro-lapsed'); renderAll(); }
+    }).catch(function(){}); }catch(e){}
+}
 function save(){ UNSAVED = !lsSet(KEY, S); RAW = rawNow(); }
 function hasExample(){ return S.clients.some(function(c){ return c.ex; }); }
 function allExample(){ return S.clients.length > 0 && S.clients.every(function(c){ return c.ex; }); }
@@ -906,19 +918,19 @@ function buyUrl(){
   return a ? CHECKOUT_PLAN + '?a=' + encodeURIComponent(a) : CHECKOUT_HOME;
 }
 function renderPro(){
-  $('buyLink').href = buyUrl(); $('buyLink').textContent = 'Get Pro for ' + PRICE;
+  $('buyLink').href = buyUrl(); $('buyLink').textContent = 'Get Pro: first month free';
   $('proPrice').textContent = PRICE; $('freeN').textContent = FREE_N;
   if(isPro()){
     $('proBuy').hidden = true;
     $('proState').innerHTML = '<p class="ok">Pro is on for this browser' + (PRO.email ? ' (' + esc(PRO.email) + ')' : '') + '. Thank you.</p><p>On another device, enter the same email or code there.</p>';
   } else {
     $('proBuy').hidden = false;
-    $('proState').innerHTML = /[?&]bought=1/.test(location.search) ? '<p class="ok">Thanks for buying! Enter the email you paid with to unlock.</p>' : '';
+    $('proState').innerHTML = /[?&]bought=1/.test(location.search) ? '<p class="ok">Thanks! Enter the email you paid with to unlock.</p>' : '';
   }
 }
 function proGate(why){
   track('pro-limit'); uTrack('u-wall');
-  say(why + ' needs Pro (' + PRICE + ' once).');
+  say(why + ' needs Pro (first month free, then ' + PRICE + ' a month).');
   $('proSec').scrollIntoView({behavior:'smooth'});
 }
 function sha256hex(s){
@@ -944,7 +956,7 @@ function unlock(){
     .then(function(r){ if(!r.ok) throw new Error('http ' + r.status); return r.json(); })
     .then(function(j){
       unlocking = false;
-      if(j && j.ok && j.valid){ PRO = {email:v.toLowerCase()}; lsSet(PROKEY, PRO); track('pro-unlocked'); msg.textContent = ''; renderAll(); say('Pro unlocked. Thank you!'); }
+      if(j && j.ok && j.valid){ PRO = {email:v.toLowerCase(), checked:Date.now()}; lsSet(PROKEY, PRO); track('pro-unlocked'); msg.textContent = ''; renderAll(); say('Pro unlocked. Thank you!'); }
       else if(j && j.ok){ track('pro-notfound'); msg.innerHTML = '<span class="err">No purchase found for that email. Use the email you typed at checkout. Just paid? Wait a minute and try again.</span>'; }
       else throw new Error('bad reply');
     }).catch(function(){ unlocking = false; msg.innerHTML = '<span class="err">Couldn\'t reach the checker right now. Check your connection, or wait a few minutes and try again.</span>'; });
@@ -1082,6 +1094,7 @@ window.addEventListener('pointerdown', function(){ PRESSED = true; }, true);
 document.addEventListener('focusout', function(){ setTimeout(settle, 0); });
 
 renderAll();
+recheckPro();
 /* 12-06 unified funnel: a browser that already holds their own clients saved on an earlier day (or before these events existed) is a return */
 try{ if(uCount()){ uSize(uCount()); var uD = lsGet('rr.u.day', ''); if(!uD){ uD = '0000-before-1206'; lsSet('rr.u.day', uD); } if(uD < uDay()) uTrack('u-return'); } }catch(e){}
 var scrolled = false; window.addEventListener('scroll', function(){ if(window.scrollY > 200) scrolled = true; }, {passive:true});
