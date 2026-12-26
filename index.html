@@ -141,7 +141,8 @@ details.tpl{margin:8px 0 14px}
 #shareSec p{margin:0 0 12px}
 #proSec{margin-top:40px;background:var(--van);color:#fff;border-radius:16px;padding:24px}
 #proSec h2{color:#fff}
-#proSec .price{font-family:Archivo,sans-serif;font-size:48px;font-weight:900;color:var(--tag)}
+#proSec .price{font-family:Archivo,sans-serif;font-size:48px;font-weight:900;line-height:1;color:var(--tag)}
+#proSec .price-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;line-height:1.35}
 #proSec ul{padding-left:20px}
 #proSec .btn{background:var(--tag);border-color:var(--tag);color:var(--tagInk);min-height:48px;padding:10px 22px;font-size:17px}
 #proSec .btn:hover{background:#ffe06b;border-color:#ffe06b}
@@ -287,7 +288,7 @@ footer.site{margin:40px auto 30px;font-size:15px}
     <div class="cols">
       <div>
         <h2 id="hPro">Pro: your whole client list</h2>
-        <p><span class="price" id="proPrice">$5</span> a month, first month free. Cancel any time.</p>
+        <p class="price-line"><span class="price" id="proPrice">$5</span><span>a month, first month free. Cancel any time.</span></p>
         <ul>
           <li>Every regular client, no limit. Free covers <span id="freeN">8</span>.</li>
           <li>Paste your whole list from a spreadsheet in one go.</li>
@@ -940,12 +941,21 @@ function copyAll(){
   copyText(t).then(function(ok){ say(ok ? 'Copied ' + L.length + ' letters.' : 'Couldn\'t copy. Try "Print all letters" instead.'); });
   used('letters-copy-all', hasExample());
 }
+function printHtml(){
+  var L = raisedList();
+  if(!L.length) return '<div class="pl">No letters yet. Add your rate and at least one client below your rate, then print.</div>';
+  return L.map(function(x){
+    var hdr = [x.c.name.trim(), (x.c.addr || '').trim()].filter(Boolean).join(' · ');
+    return '<div class="pl">' + (hdr ? '<div class="pto">' + esc(hdr) + '</div>' : '') + esc(letterFor(x.c, x.r)) + '</div>';
+  }).join('');
+}
 function printAll(){
   var L = raisedList(); if(!L.length){ say('No letters yet.'); return; }
-  $('printArea').innerHTML = L.map(function(x){ return '<div class="pl"><div class="pto">' + esc([x.c.name.trim(), (x.c.addr || '').trim()].filter(Boolean).join(' · ')) + '</div>' + esc(letterFor(x.c, x.r)) + '</div>'; }).join('');
+  $('printArea').innerHTML = printHtml();
   used('letters-print', hasExample());
   setTimeout(function(){ window.print(); }, 50);
 }
+window.addEventListener('beforeprint', function(){ $('printArea').innerHTML = printHtml(); });
 function csvCell(v){ v = String(v == null ? '' : v); if(/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",;\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function downloadCsv(){
   if(!S.clients.some(function(c){ return !blank(c); })){ say('Add at least one client first.'); return; }
@@ -957,8 +967,8 @@ function downloadCsv(){
       r.valid && r.steps && r.steps.length > 1 ? r.steps.slice(1).map(function(x, i){ return x + ' on ' + r.dates[i + 1]; }).join('; ') : '', S.ans[c.id] || '', c.addr || '', c.greet || '']);
   });
   var blob = new Blob(['\ufeff' + rows.map(function(r){ return r.map(csvCell).join(','); }).join('\r\n') + '\r\n'], {type:'text/csv;charset=utf-8'});
-  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rate-raise-' + TODAY + '.csv'; document.body.appendChild(a); a.click();
-  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rate-raise-' + TODAY + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 500);
   track('csv'); if(uCount() && !hasExample()) uTrack('u-export');
 }
 
@@ -996,10 +1006,12 @@ function unlock(){
   if(!v){ msg.innerHTML = '<span class="err">Type the email you paid with, or your gift code.</span>'; return; }
   if(v.indexOf('@') < 0){
     if(!window.crypto || !crypto.subtle){ msg.innerHTML = '<span class="err">This browser can\'t check codes. Try another browser.</span>'; return; }
+    unlocking = true; msg.textContent = 'Checking…';
     sha256hex(v.toUpperCase().replace(/\s+/g, '')).then(function(hx){ return giftAsk(hx).then(function(){ return hx; }); }).then(function(hx){
+      unlocking = false;
       if(GIFT.indexOf(hx) >= 0){ PRO = {gift: hx.slice(0, 12)}; lsSet(PROKEY, PRO); track('pro-gift'); track('gift-' + hx.slice(0, 8)); msg.textContent = ''; renderAll(); say('Pro unlocked. Enjoy!'); }
       else msg.innerHTML = '<span class="err">That code didn\'t match. Check the email it came in, or use the email you paid with.</span>';
-    }, function(){ msg.innerHTML = '<span class="err">Couldn\'t check that code right now. It may be fine: wait a few minutes and try again.</span>'; });
+    }, function(e){ unlocking = false; msg.innerHTML = '<span class="err">' + (e && e.message === 'http 429' ? 'Too many attempts right now. Wait a minute and try again.' : 'Couldn\'t check that code right now. It may be fine: wait a few minutes and try again.') + '</span>'; });
     return;
   }
   unlocking = true; msg.textContent = 'Checking…';
@@ -1010,7 +1022,7 @@ function unlock(){
       if(j && j.ok && j.valid){ PRO = {email:v.toLowerCase(), checked:Date.now()}; lsSet(PROKEY, PRO); track('pro-unlocked'); msg.textContent = ''; renderAll(); say('Pro unlocked. Thank you!'); }
       else if(j && j.ok){ track('pro-notfound'); msg.innerHTML = '<span class="err">No purchase found for that email. Use the email you typed at checkout. Just paid? Wait a minute and try again.</span>'; }
       else throw new Error('bad reply');
-    }).catch(function(){ unlocking = false; msg.innerHTML = '<span class="err">Couldn\'t reach the checker right now. Check your connection, or wait a few minutes and try again.</span>'; });
+    }).catch(function(e){ unlocking = false; msg.innerHTML = '<span class="err">' + (e && e.message === 'http 429' ? 'Too many attempts right now. Wait a minute and try again.' : 'Couldn\'t reach the checker right now. Check your connection, or wait a few minutes and try again.') + '</span>'; });
 }
 
 /* The checkout opens in a new tab (target="_blank"), so this tab stays alive while buy-click fires cleanly. */
