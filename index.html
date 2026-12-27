@@ -54,7 +54,7 @@ input::placeholder,textarea::placeholder{color:#525d6b;opacity:1}
 .grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(320px,1fr);gap:22px;align-items:start;margin-top:18px}
 .card{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:18px}
 .step{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--van);color:#fff;font-family:Archivo,sans-serif;font-weight:900;margin-right:8px;flex:none}
-.hrow{display:flex;align-items:center;margin-bottom:10px}
+.hrow{display:flex;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px}
 label{font-weight:600}
 input[type=text],input[type=number],input[type=email],input[type=date],select,textarea{border:1.5px solid var(--line2);background:#fff;border-radius:9px;padding:9px 10px;min-height:44px;width:100%}
 textarea{min-height:120px;font-size:15px}
@@ -152,7 +152,6 @@ details.tpl{margin:8px 0 14px}
 #proSec input::placeholder{color:#525d6b;opacity:1}
 .lim{margin-left:auto;font-size:14px;font-weight:600;color:var(--ink2);white-space:nowrap}
 .lim.full{color:var(--red)}
-.hrow{flex-wrap:wrap;gap:6px}
 #proSec .cols{display:grid;grid-template-columns:1.2fr 1fr;gap:24px}
 #proSec .ok{color:#a7e3b1;font-weight:700}
 #proSec .err{color:#ffc4b8;font-weight:700}
@@ -601,12 +600,13 @@ function shareLink(){
   return 'https://samsbench.com/rate-raise/?via=' + (/^(rr[cao]-[a-z0-9]{4}|rrb\d{4})$/.test(own) ? own + '-s' : 'share');
 }
 var FUNNEL_EV = {'tool-start':1, 'plan-made':1, 'letter-used':1, 'status-set':1, 'paste-used':1, 'pro-view':1, 'pro-limit':1, 'buy-click':1, 'pro-unlocked':1, 'pro-gift':1, 'share-copy':1};
-var ONCE = {}, QUEUE = [], SENDING = false, GC_READY = 0;
+var ONCE = {}, QUEUE = [], SENDING = false, GC_READY = 0, GC_WAITS = 0;
 /* One hit every 700 ms; the first waits 1.5 s after count.js loads. GoatCounter's /count takes about 4 requests/second per IP+UA
    and silently drops the rest (bizz-handbell 11-24 live test). */
 var SELFTEST = SRC.indexOf('selftest') === 0;   // self-tests send only "<event>.selftest*" so they never touch the real counts (marketing/TESTS.md)
 function track(name){
   try{
+    if(GC_WAITS > 60 || QUEUE.length >= 200) return;
     if(SELFTEST){ if(name.indexOf('via-') !== 0) name = name + '.' + SRC; QUEUE.push(name); drain(); return; }
     if(SRC && FUNNEL_EV[name]) QUEUE.push(name + '.' + SRC);
     QUEUE.push(name); drain();
@@ -614,7 +614,10 @@ function track(name){
 }
 function drain(){
   if(SENDING || !QUEUE.length) return;
-  if(!(window.goatcounter && window.goatcounter.count)){ SENDING = true; setTimeout(function(){ SENDING = false; drain(); }, 400); return; }
+  if(!(window.goatcounter && window.goatcounter.count)){
+    if(++GC_WAITS > 60){ QUEUE.length = 0; return; }
+    SENDING = true; setTimeout(function(){ SENDING = false; drain(); }, 400); return;
+  }
   if(!GC_READY){ GC_READY = Date.now(); }
   if(Date.now() - GC_READY < 1500){ SENDING = true; setTimeout(function(){ SENDING = false; drain(); }, 1500 - (Date.now() - GC_READY)); return; }
   var n = QUEUE.shift(); SENDING = true;
@@ -641,7 +644,7 @@ function uSize(n){   // every tier from the last one sent in this browser up to 
   for(var i = had + 1; i <= t; i++) uTrack('u-size-' + U_TIERS[i]);
   if(t > had) lsSet('rr.u.size', t);
 }
-function uDay(){ return new Date().toISOString().slice(0, 10); }
+function uDay(){ return isoToday(); }
 function uOwn(){ uTrack('u-start'); if(!lsGet('rr.u.day', '')) lsSet('rr.u.day', uDay()); }   // the day their own data was first saved, for u-return
 function uMineC(c){ return !!c && !c.ex && !c.uex && !blank(c); }   // an own client: not an example row, not an example row they edited (uex), not empty
 function uCount(){ return S.clients.filter(uMineC).length; }
@@ -694,6 +697,7 @@ function valid(st){
     if(!RR.FREQ[c.freq]) c.freq = 'w2'; c.ex = !!c.ex; c.check = !!c.check;
   });
   if(!st.ans || typeof st.ans !== 'object') st.ans = {};
+  else { var cid = Object.create(null); st.clients.forEach(function(c){ cid[c.id] = 1; }); Object.keys(st.ans).forEach(function(k){ if(!cid[k]) delete st.ans[k]; }); }
   return true;
 }
 var RAW = rawNow(), UNSAVED = false;   // what this tab last read or wrote; UNSAVED: the browser refused the last save
@@ -719,7 +723,8 @@ function recheckPro(){
       else { PRO = {}; try{ localStorage.removeItem(PROKEY); }catch(e){} track('pro-lapsed'); renderAll(); }
     }).catch(function(){}); }catch(e){}
 }
-function save(){ UNSAVED = !lsSet(KEY, S); RAW = rawNow(); }
+var warnedStorage = false;
+function save(){ UNSAVED = !lsSet(KEY, S); if(UNSAVED && !warnedStorage){ warnedStorage = true; say('Could not save on this device: browser storage is full or blocked. Use "Download as CSV" to keep a copy.'); } RAW = rawNow(); }
 function hasExample(){ return S.clients.some(function(c){ return c.ex; }); }
 function allExample(){ return S.clients.length > 0 && S.clients.every(function(c){ return c.ex; }); }
 function blank(c){ return !c.name.trim() && !c.price.trim() && !c.hours.trim(); }
@@ -1052,6 +1057,7 @@ function dropExamples(){
 function addClient(){
   if(hasExample()){ dropExamples(); track('example-clear'); renderAll(); }               // "+ Add" with example rows left = starting your own list (r1/r2 code #2)
   if(!isPro() && S.clients.length >= FREE_N){ proGate('Adding more than ' + FREE_N + ' clients'); return; }
+  if(S.clients.length >= MAX_N){ say('You can keep up to ' + MAX_N + ' clients in one list.'); return; }
   var c = {id:uid(), name:'', price:'', hours:'', freq:'w2', perYear:'', since:'', greet:'', oftenText:'', ex:false, check:false};
   S.clients.push(c); save(); renderClients(); compute(); renderResults(); started();
   var el = $('n_' + c.id); if(el) el.focus();
@@ -1062,7 +1068,7 @@ function pasteGo(){
   if(!rows.length){ msg.innerHTML = '<span class="warn">Couldn\'t read any clients. Each line needs a name, a price and hours.</span>'; return; }
   if(hasExample()) dropExamples();
   S.clients = S.clients.filter(function(c){ return !blank(c); });                         // the empty starter row doesn't take a free slot
-  var room = isPro() ? MAX_N - S.clients.length : Math.max(0, FREE_N - S.clients.length);
+  var room = isPro() ? Math.max(0, MAX_N - S.clients.length) : Math.max(0, FREE_N - S.clients.length);
   var take = rows.slice(0, room), guessed = take.filter(function(r){ return r.guessed; }).length;
   take.forEach(function(r){ S.clients.push({id:uid(), name:r.name, price:r.price, hours:r.hours, freq:r.freq, perYear:r.perYear, since:r.since, greet:r.greet || '', oftenText:r.oftenText, addr:r.addr || '', ex:false, check:r.guessed || (r.freq === 'x' && !r.perYear)}); });
   save(); renderAll(); started(); if(take.length) track('paste-used'); uMine();
@@ -1170,11 +1176,14 @@ renderAll();
 recheckPro();
 /* 12-06 unified funnel: a browser that already holds their own clients saved on an earlier day (or before these events existed) is a return */
 try{ if(uCount()){ uSize(uCount()); var uD = lsGet('rr.u.day', ''); if(!uD){ uD = '0000-before-1206'; lsSet('rr.u.day', uD); } if(uD < uDay()) uTrack('u-return'); } }catch(e){}
-var scrolled = false; window.addEventListener('scroll', function(){ if(window.scrollY > 200) scrolled = true; }, {passive:true});
-try{ var seenPro = false, proT = 0; new IntersectionObserver(function(es){ es.forEach(function(x){
+var scrolled = false;
+function onScroll(){ if(window.scrollY > 200){ scrolled = true; window.removeEventListener('scroll', onScroll); } }
+window.addEventListener('scroll', onScroll, {passive:true});
+try{ var seenPro = false, proT = 0; if(!isPro()){ var proIo = new IntersectionObserver(function(es){ es.forEach(function(x){
   clearTimeout(proT);
-  if(x.isIntersecting && !seenPro && !isPro()) proT = setTimeout(function(){ if(!scrolled) return; seenPro = true; track('pro-view'); }, 2000);   // scrolled to it and on screen 2 s, not a page that got short
-}); }, {threshold:0.4}).observe($('proSec')); }catch(e){}
+  if(isPro()){ proIo.disconnect(); return; }
+  if(x.isIntersecting && !seenPro) proT = setTimeout(function(){ if(!scrolled || isPro()) return; seenPro = true; track('pro-view'); proIo.disconnect(); }, 2000);   // scrolled to it and on screen 2 s, not a page that got short
+}); }, {threshold:0.4}); proIo.observe($('proSec')); } }catch(e){}
 if(GC_CODE){ var gs = document.createElement('script'); gs.async = true; gs.src = '//gc.zgo.at/count.js'; gs.setAttribute('data-goatcounter', 'https://' + GC_CODE + '.goatcounter.com/count'); document.head.appendChild(gs); }
 (function(){
   var q = new URLSearchParams(location.search);
